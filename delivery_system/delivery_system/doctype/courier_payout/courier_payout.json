@@ -12,6 +12,7 @@
   "column_break_1",
   "gross_amount",
   "delivery_charges_deducted",
+  "handling_charges",
   "net_amount",
   "linked_payment_entry",
   "section_break_items",
@@ -66,10 +67,16 @@
    "label": "Delivery Charges Deducted"
   },
   {
+   "fieldname": "handling_charges",
+   "fieldtype": "Currency",
+   "label": "Handling Charges"
+  },
+  {
    "fieldname": "net_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Net Amount"
+   "label": "Net Amount",
+   "read_only": 1
   },
   {
    "fieldname": "linked_payment_entry",

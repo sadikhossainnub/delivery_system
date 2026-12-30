@@ -88,6 +88,9 @@ doc_events = {
 	"Delivery Note": {
 		"on_cancel": "delivery_system.doc_events.cancel_linked_delivery_orders",
 	},
+	"Sales Invoice": {
+		"on_submit": "delivery_system.doc_events.create_clearing_entry_on_invoice_submit",
+	},
 }
 
 # ---------------------------------------------------------------------------

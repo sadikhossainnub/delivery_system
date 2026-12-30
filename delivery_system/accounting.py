@@ -140,7 +140,10 @@ def ensure_default_accounts_and_mode_of_payment(company: str) -> dict:
 
 
 def post_clearing_entry(
-	delivery_order_doc, force: bool = False, auto_create_invoice: bool = True
+	delivery_order_doc,
+	force: bool = False,
+	auto_create_invoice: bool = True,
+	sales_invoice: str | None = None,
 ) -> str | None:
 	"""Post Payment Entry (Receive) allocating COD amount against the linked Sales Invoice.
 
@@ -215,8 +218,9 @@ def post_clearing_entry(
 
 	# CRITICAL: Always ensure Sales Invoice exists first
 	# Respect the auto_create_invoice setting from Courier Settings
-	auto_create = auto_create_invoice and acc_config.get("auto_create_invoice", False)
-	sales_invoice = get_or_create_sales_invoice(delivery_order_doc, auto_create=auto_create)
+	if not sales_invoice:
+		auto_create = auto_create_invoice and acc_config.get("auto_create_invoice", False)
+		sales_invoice = get_or_create_sales_invoice(delivery_order_doc, auto_create=auto_create)
 	
 	if not sales_invoice:
 		# Cannot create PE without SI - mark as pending
@@ -370,12 +374,9 @@ def post_clearing_entry(
 		pe.remarks = remarks
 		pe.posting_date = today()
 
-		# Handle site-specific custom mandatory fields gracefully
-		try:
-			if hasattr(pe, "custom_reason_of_entry") and not pe.get("custom_reason_of_entry"):
-				pe.custom_reason_of_entry = "Courier COD Collection - Auto"
-		except Exception:
-			pass
+		# Handle site-specific custom mandatory field
+		if pe.meta.has_field("custom_reason_of_entry"):
+			pe.custom_reason_of_entry = pe.custom_reason_of_entry or "Courier COD Collection - Auto"
 
 		pe.insert(ignore_permissions=True)
 		pe.submit()
@@ -528,7 +529,8 @@ def post_payout_entries(payout_data: dict, matched_orders: list) -> dict:
 	payment_id = str(payout_data.get("payment_id") or payout_data.get("id") or "")
 	gross_amount = flt(payout_data.get("gross_amount") or payout_data.get("amount") or 0)
 	charge_amount = flt(payout_data.get("charge_amount") or payout_data.get("delivery_charge") or 0)
-	net_amount = gross_amount - charge_amount
+	handling_charges = flt(payout_data.get("handling_charges") or 0)
+	net_amount = gross_amount - charge_amount - handling_charges
 
 	if not payment_id:
 		return {"success": False, "error": "Missing payment_id"}
@@ -578,12 +580,16 @@ def post_payout_entries(payout_data: dict, matched_orders: list) -> dict:
 						"amount": charge_amount,
 					})
 
-				# Handle site-specific custom mandatory fields gracefully
-				try:
-					if hasattr(pe, "custom_reason_of_entry") and not pe.get("custom_reason_of_entry"):
-						pe.custom_reason_of_entry = "Courier Payout Settlement - Auto"
-				except Exception:
-					pass
+				if charge_acc and handling_charges > 0 and frappe.db.exists("Account", charge_acc):
+					pe.append("deductions", {
+						"account": charge_acc,
+						"cost_center": cost_center,
+						"amount": handling_charges,
+					})
+
+				# Handle site-specific custom mandatory field
+				if pe.meta.has_field("custom_reason_of_entry"):
+					pe.custom_reason_of_entry = pe.custom_reason_of_entry or "Courier Payout Settlement - Auto"
 
 				pe.insert(ignore_permissions=True)
 				pe.submit()
@@ -606,6 +612,13 @@ def post_payout_entries(payout_data: dict, matched_orders: list) -> dict:
 					je_accounts.append({
 						"account": charge_acc,
 						"debit_in_account_currency": charge_amount,
+						"credit_in_account_currency": 0,
+					})
+
+				if charge_acc and handling_charges > 0 and frappe.db.exists("Account", charge_acc):
+					je_accounts.append({
+						"account": charge_acc,
+						"debit_in_account_currency": handling_charges,
 						"credit_in_account_currency": 0,
 					})
 
@@ -637,6 +650,7 @@ def post_payout_entries(payout_data: dict, matched_orders: list) -> dict:
 		"payout_date": payout_data.get("payment_date") or today(),
 		"gross_amount": gross_amount,
 		"delivery_charges_deducted": charge_amount,
+		"handling_charges": handling_charges,
 		"net_amount": net_amount,
 		"reconciliation_status": "Complete",
 		"raw_response": json.dumps(payout_data, ensure_ascii=False)[:5000],
